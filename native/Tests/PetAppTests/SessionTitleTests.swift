@@ -113,12 +113,76 @@ struct SessionTitleTests {
             switch kind {
             case .failed: expected = "本轮回应出错，请查看 Codex"
             case .interrupted: expected = "Codex：本轮回应已中断"
-            case .turnStarted: expected = "正在思考"
-            default: expected = "1 个会话正在执行"
+            case .turnStarted: expected = "Codex「project」思考中"
+            default: expected = "Codex「project」执行中"
             }
             #expect(PetMessageProjector.bubble(presentation, pose: presentation.pose, bubbleWidth: PetPreferences.Size.medium.panelSize.width - 14) == expected)
             #expect(PetMessageProjector.bubble(presentation, pose: .sleeping, bubbleWidth: PetPreferences.Size.medium.panelSize.width - 14) == "休息中")
         }
+    }
+
+    @Test func activeBubblesDistinguishChannelsAndTitlesAndBuildHoverCard() throws {
+        let width = PetPreferences.Size.medium.panelSize.width - 14
+        #expect(PetMessageProjector.channelBadge(for: "Antigravity") == .init(shortLabel: "AGY", tone: .antigravity))
+        #expect(PetMessageProjector.channelBadge(for: "Claude Code") == .init(shortLabel: "Claude", tone: .claude))
+        #expect(PetMessageProjector.channelBadge(for: "Codex") == .init(shortLabel: "Codex", tone: .codex))
+        #expect(PetMessageProjector.channelBadge(for: "DSH") == .init(shortLabel: "DSH", tone: .dsh))
+
+        // Multi-channel active sessions -> 2-line count + channel breakdown.
+        let multi = PetStore()
+        multi.apply(SourceSnapshot(sourceId: "agy-1", sourceLabel: "Antigravity", seq: 1, sessions: [
+            session("a1", "测试宠物运行状态", phase: .running),
+            session("a2", "修复登录接口", phase: .thinking),
+        ]), at: now)
+        multi.apply(PetActivityEvent(provider: .codex, sessionId: "c1", turnId: "t1", eventId: "e1",
+                                     kind: .toolStarted, occurredAt: 1000, toolId: "tool-1", label: "dsh-native-pet"), at: now)
+        let multiState = multi.presentation(at: now)
+        #expect(PetMessageProjector.bubble(multiState, pose: multiState.pose, bubbleWidth: width) == "3 个执行中\nCodex · AGY×2")
+
+        // Hover card orders working > running > thinking and preserves per-channel badges and titles.
+        let card = try #require(PetMessageProjector.hoverCard(multiState))
+        #expect(card.headerTitle == "正在执行")
+        #expect(card.headerCount == "3 个会话")
+        #expect(card.overflowCount == 0)
+        #expect(card.rows.map(\.channel.shortLabel) == ["Codex", "AGY", "AGY"])
+        #expect(card.rows.map(\.title) == ["dsh-native-pet", "测试宠物运行状态", "修复登录接口"])
+        #expect(card.rows.map(\.statusText) == ["工具 1", "执行中", "思考中"])
+
+        // Same-channel multiple sessions -> channel + leading title + count.
+        let sameChannel = PetStore()
+        sameChannel.apply(SourceSnapshot(sourceId: "agy-1", sourceLabel: "Antigravity", seq: 1, sessions: [
+            session("a1", "测试宠物", phase: .running),
+            session("a2", "另一个", phase: .running),
+            session("a3", "第三个", phase: .thinking),
+        ]), at: now)
+        let sameState = sameChannel.presentation(at: now)
+        #expect(PetMessageProjector.bubble(sameState, pose: sameState.pose, bubbleWidth: width) == "AGY「测试宠物」等 3 个")
+
+        // Idle store produces no hover card.
+        let idle = PetStore()
+        idle.apply(SourceSnapshot(sourceId: "agy-1", sourceLabel: "Antigravity", seq: 1, sessions: [
+            session("a1", "空闲会话", phase: .idle),
+        ]), at: now)
+        #expect(PetMessageProjector.hoverCard(idle.presentation(at: now)) == nil)
+
+        // Hover card anchoring stays strictly inside screen bounds and flips below near top edge.
+        let screen = NSRect(x: 0, y: 0, width: 1200, height: 800)
+        let cardSize = NSSize(width: 280, height: 140)
+        let normal = PetHoverCardController.anchoredFrame(
+            cardSize: cardSize,
+            anchorFrame: NSRect(x: 500, y: 300, width: 120, height: 140),
+            screenFrame: screen
+        )
+        #expect(normal.minY == 446)
+        #expect(normal.minX >= 8 && normal.maxX <= 1192)
+
+        let nearTop = PetHoverCardController.anchoredFrame(
+            cardSize: cardSize,
+            anchorFrame: NSRect(x: 1100, y: 680, width: 100, height: 110),
+            screenFrame: screen
+        )
+        #expect(nearTop.maxY < 680, "flips below pet when top edge has insufficient room")
+        #expect(nearTop.maxX <= screen.maxX - 8, "clamps right edge inside screen")
     }
 
     @Test func titleBubblesRenderWithinExistingFrames() throws {

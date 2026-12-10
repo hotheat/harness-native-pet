@@ -43,6 +43,8 @@ final class PetView: NSView {
     var onPoke: (() -> Void)?
     var onDrag: ((Bool) -> Void)?
     var onDragEnd: (() -> Void)?
+    var onHoverChanged: ((Bool) -> Void)?
+    private var hoverTrackingArea: NSTrackingArea?
 
     init(assets: PetAssets) {
         self.assets = assets
@@ -125,6 +127,22 @@ final class PetView: NSView {
         let height = min(32, message.fittingSize.height)
         // 保持历史气泡中心线，避免行数变化时上下跳动。
         message.frame = NSRect(x: 7, y: bounds.height - 19 - height / 2, width: width, height: height)
+    }
+
+    override func updateTrackingAreas() {
+        super.updateTrackingAreas()
+        if let hoverTrackingArea { removeTrackingArea(hoverTrackingArea) }
+        let area = NSTrackingArea(rect: bounds, options: [.mouseEnteredAndExited, .activeAlways, .inVisibleRect], owner: self, userInfo: nil)
+        addTrackingArea(area)
+        hoverTrackingArea = area
+    }
+
+    override func mouseEntered(with event: NSEvent) {
+        onHoverChanged?(true)
+    }
+
+    override func mouseExited(with event: NSEvent) {
+        onHoverChanged?(false)
     }
 
     override func mouseDown(with event: NSEvent) {

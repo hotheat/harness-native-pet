@@ -98,6 +98,37 @@ struct BubbleLayoutMatrixTests {
             }
             result.append((scenario, store.presentation(at: now)))
         }
+        // Single active session with channel prefix + long title.
+        let singleActive = PetStore()
+        singleActive.apply(SourceSnapshot(sourceId: "agy", sourceLabel: "Antigravity", seq: 1, sessions: [
+            SessionSnapshot(sessionId: "a", turn: 1, phase: .thinking, activeTools: 0, pendingApprovals: 0, result: nil, title: title),
+        ]), at: now)
+        result.append(("单活跃", singleActive.presentation(at: now)))
+
+        // Multiple sessions on one channel with long title.
+        let sameChannelActive = PetStore()
+        sameChannelActive.apply(SourceSnapshot(sourceId: "agy", sourceLabel: "Antigravity", seq: 1, sessions: [
+            SessionSnapshot(sessionId: "a", turn: 1, phase: .running, activeTools: 0, pendingApprovals: 0, result: nil, title: title),
+            SessionSnapshot(sessionId: "b", turn: 1, phase: .running, activeTools: 0, pendingApprovals: 0, result: nil, title: title),
+            SessionSnapshot(sessionId: "c", turn: 1, phase: .thinking, activeTools: 0, pendingApprovals: 0, result: nil, title: title),
+        ]), at: now)
+        result.append(("同渠道多活跃", sameChannelActive.presentation(at: now)))
+
+        // Multiple channels active simultaneously.
+        let multiChannel = PetStore()
+        multiChannel.apply(SourceSnapshot(sourceId: "agy", sourceLabel: "Antigravity", seq: 1, sessions: [
+            SessionSnapshot(sessionId: "a1", turn: 1, phase: .running, activeTools: 0, pendingApprovals: 0, result: nil, title: title),
+            SessionSnapshot(sessionId: "a2", turn: 1, phase: .thinking, activeTools: 0, pendingApprovals: 0, result: nil, title: title),
+        ]), at: now)
+        multiChannel.apply(SourceSnapshot(sourceId: "dsh", sourceLabel: "DSH", seq: 1, sessions: [
+            SessionSnapshot(sessionId: "d1", turn: 1, phase: .working, activeTools: 1, pendingApprovals: 0, result: nil, title: title),
+        ]), at: now)
+        multiChannel.apply(PetActivityEvent(provider: .codex, sessionId: "c1", turnId: "t", eventId: "e1",
+                                            kind: .running, occurredAt: 1000, toolId: nil, label: title), at: now)
+        multiChannel.apply(PetActivityEvent(provider: .claudeCode, sessionId: "cl1", turnId: "t", eventId: "e2",
+                                            kind: .running, occurredAt: 1000, toolId: nil, label: title), at: now)
+        result.append(("多渠道活跃", multiChannel.presentation(at: now)))
+
         return result
     }
 }
