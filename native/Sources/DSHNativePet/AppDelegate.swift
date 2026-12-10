@@ -14,6 +14,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     let hostConnections = HostConnectionModel()
     var panel: PetPanel?
     var petView: PetView?
+    private var hoverCard: PetHoverCardController?
     private var animator: PetAnimator?
     private var assetsBySkin: [PetSkin: PetAssets] = [:]
     var statusMenu: StatusMenu?
@@ -155,6 +156,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             self.panel = panel
             petView = view
             animator = PetAnimator(layer: view.characterLayer)
+            let card = PetHoverCardController()
+            card.onSelectSession = { [weak self] sourceId, sessionId in self?.showSession(sourceId: sourceId, sessionId: sessionId) }
+            card.onOpenAll = { [weak self] in self?.showSettings() }
+            hoverCard = card
             connectInteractions(view)
             status.socketPath = server.socketPath
             let menu = StatusMenu(preferences: preferences)
@@ -199,8 +204,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             } else { self.pokeUntil = Date().addingTimeInterval(1.2) }
             self.refresh()
         }
-        view.onDrag = { [weak self] value in self?.dragging = value; self?.refresh() }
+        view.onDrag = { [weak self] value in
+            self?.dragging = value
+            if value { self?.hoverCard?.hideImmediately() }
+            self?.refresh()
+        }
         view.onDragEnd = { [weak self] in self?.savePosition() }
+        view.onHoverChanged = { [weak self] hovered in self?.hoverCard?.setPetHovered(hovered) }
     }
 
     private func startIPC() -> Bool {
@@ -300,6 +310,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         do { try view.render(pose: pose, text: text, animated: animated) }
         catch { status.connectionError = error.localizedDescription }
         animator?.render(pose: pose, animated: animated && view.skin == .character && capturePath == nil)
+        let cardAllowed = !automated && !dragging && !preferences.clickThrough && preferences.visible
+            && demoPose == nil && status.connectionError == nil && systemSuspensions.isEmpty
+        hoverCard?.update(model: PetMessageProjector.hoverCard(presentation), anchorPanel: panel, allowed: cardAllowed)
     }
 
     private func showSession(sourceId: String, sessionId: String) {
@@ -394,6 +407,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         deadlineTimer = nil
         animator?.stop()
         petView?.stopVideo()
+        hoverCard?.hideImmediately()
         savePosition()
         server.stop()
         for signal in terminationSignals { signal.cancel() }

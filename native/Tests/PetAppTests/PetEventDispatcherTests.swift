@@ -69,7 +69,7 @@ struct PetEventDispatcherTests {
         #expect(status.protocolWarning == "协议不兼容")
         #expect(status.connectionError == nil)
         #expect(state.connectedSources == 1)
-        #expect(PetMessageProjector.bubble(state, pose: state.pose, bubbleWidth: PetPreferences.Size.medium.panelSize.width - 14) == "1 个会话正在执行")
+        #expect(PetMessageProjector.bubble(state, pose: state.pose, bubbleWidth: PetPreferences.Size.medium.panelSize.width - 14) == "DSH 执行中")
     }
 
 }

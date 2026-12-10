@@ -5,10 +5,91 @@ import PetCore
 enum PetMessageProjector {
     static let emptySummary = "暂无宿主状态"
 
+    enum ChannelTone: Equatable, Sendable {
+        case antigravity, codex, claude, dsh, other
+    }
+
+    struct ChannelBadge: Equatable, Sendable {
+        let shortLabel: String
+        let tone: ChannelTone
+    }
+
+    enum HoverStatusTone: Equatable, Sendable {
+        case waiting, working, thinking, stale
+    }
+
+    struct HoverCardRow: Identifiable, Equatable, Sendable {
+        let id: String
+        let sourceId: String
+        let sessionId: String
+        let channel: ChannelBadge
+        let title: String
+        let statusText: String
+        let statusTone: HoverStatusTone
+    }
+
+    struct HoverCardModel: Equatable, Sendable {
+        let headerTitle: String
+        let headerCount: String
+        let rows: [HoverCardRow]
+        let overflowCount: Int
+    }
+
     struct SessionRow: Identifiable {
         let id: String
         let title: String
         let detail: String
+    }
+
+    static func channelBadge(for sourceLabel: String) -> ChannelBadge {
+        let trimmed = sourceLabel.trimmingCharacters(in: .whitespacesAndNewlines)
+        switch trimmed.lowercased() {
+        case "antigravity", "agy":
+            return ChannelBadge(shortLabel: "AGY", tone: .antigravity)
+        case "claude code", "claudecode", "claude":
+            return ChannelBadge(shortLabel: "Claude", tone: .claude)
+        case "codex":
+            return ChannelBadge(shortLabel: "Codex", tone: .codex)
+        case "dsh":
+            return ChannelBadge(shortLabel: "DSH", tone: .dsh)
+        default:
+            let fallback = sessionTitle(trimmed, limit: 8) ?? "宿主"
+            return ChannelBadge(shortLabel: fallback, tone: .other)
+        }
+    }
+
+    static func hoverCard(_ state: PetPresentation, maxRows: Int = 5) -> HoverCardModel? {
+        let relevant = orderedHoverSessions(state)
+        guard !relevant.isEmpty else { return nil }
+        let rows = relevant.prefix(maxRows).map { presented -> HoverCardRow in
+            let session = presented.session
+            let badge = channelBadge(for: presented.sourceLabel)
+            let title = sessionTitle(session.title, limit: 36) ?? String(session.sessionId.prefix(12))
+            let (statusText, statusTone) = hoverStatus(for: presented)
+            return HoverCardRow(
+                id: rowID(sourceId: presented.sourceId, sessionId: session.sessionId),
+                sourceId: presented.sourceId,
+                sessionId: session.sessionId,
+                channel: badge,
+                title: title,
+                statusText: statusText,
+                statusTone: statusTone
+            )
+        }
+        let headerTitle: String
+        if state.waitingCount > 0 && state.activeCount > 0 {
+            headerTitle = "待确认与执行中"
+        } else if state.waitingCount > 0 {
+            headerTitle = "等待确认"
+        } else {
+            headerTitle = "正在执行"
+        }
+        return HoverCardModel(
+            headerTitle: headerTitle,
+            headerCount: "\(relevant.count) 个会话",
+            rows: rows,
+            overflowCount: max(0, relevant.count - rows.count)
+        )
     }
 
     static func bubble(_ state: PetPresentation, pose: PetPose, bubbleWidth: CGFloat,
@@ -37,7 +118,100 @@ enum PetMessageProjector {
         if pose == .completed, let title = sessionTitle(state.feedback?.title, limit: .max) {
             return PetBubbleFit.text(title: title, status: "已完成", bubbleWidth: bubbleWidth)
         }
+        if (pose == .working || pose == .thinking),
+           let activeSummary = activeBubble(state, pose: pose, bubbleWidth: bubbleWidth) {
+            return activeSummary
+        }
         return baseBubble(state)
+    }
+
+    private static func activeBubble(_ state: PetPresentation, pose: PetPose, bubbleWidth: CGFloat) -> String? {
+        let active = orderedActiveSessions(state)
+        guard !active.isEmpty else { return nil }
+        if active.count == 1, let first = active.first {
+            let badge = channelBadge(for: first.sourceLabel).shortLabel
+            let statusWord = (first.session.phase == .thinking && first.session.activeTools == 0) ? "思考中" : "执行中"
+            if let title = sessionTitle(first.session.title, limit: .max) {
+                return PetBubbleFit.text(prefix: badge, title: title, status: statusWord, bubbleWidth: bubbleWidth)
+            }
+            return "\(badge) \(statusWord)"
+        }
+
+        // Multiple active sessions: summarize channels concisely within 2 lines.
+        var countsByChannel: [(label: String, count: Int)] = []
+        for item in active {
+            let label = channelBadge(for: item.sourceLabel).shortLabel
+            if let idx = countsByChannel.firstIndex(where: { $0.label == label }) {
+                countsByChannel[idx].count += 1
+            } else {
+                countsByChannel.append((label: label, count: 1))
+            }
+        }
+
+        if countsByChannel.count == 1, let only = countsByChannel.first {
+            if let firstTitle = active.lazy.compactMap({ sessionTitle($0.session.title, limit: .max) }).first {
+                return PetBubbleFit.text(prefix: only.label, title: firstTitle, status: "等 \(active.count) 个", bubbleWidth: bubbleWidth)
+            }
+            let header = pose == .working ? "\(active.count) 个执行中" : "\(active.count) 个思考中"
+            return PetBubbleFit.twoLines(first: header, second: "\(only.label)×\(only.count)", bubbleWidth: bubbleWidth)
+        }
+
+        let header = pose == .working ? "\(active.count) 个执行中" : "\(active.count) 个思考中"
+        let items = countsByChannel.map { $0.count > 1 ? "\($0.label)×\($0.count)" : $0.label }
+        return PetBubbleFit.channelBreakdown(header: header, items: items, bubbleWidth: bubbleWidth)
+    }
+
+    private static func orderedActiveSessions(_ state: PetPresentation) -> [PresentedSession] {
+        state.sessions.filter { item in
+            item.session.phase != .waiting
+                && ([.working, .running, .thinking].contains(item.session.phase) || item.session.activeTools > 0)
+        }.sorted { lhs, rhs in
+            let lRank = activePriority(lhs.session)
+            let rRank = activePriority(rhs.session)
+            if lRank != rRank { return lRank < rRank }
+            if lhs.sourceLabel != rhs.sourceLabel { return lhs.sourceLabel < rhs.sourceLabel }
+            return lhs.session.sessionId < rhs.session.sessionId
+        }
+    }
+
+    private static func orderedHoverSessions(_ state: PetPresentation) -> [PresentedSession] {
+        state.sessions.filter { item in
+            [.waiting, .working, .running, .thinking].contains(item.session.phase) || item.session.activeTools > 0
+        }.sorted { lhs, rhs in
+            let lRank = hoverPriority(lhs.session)
+            let rRank = hoverPriority(rhs.session)
+            if lRank != rRank { return lRank < rRank }
+            if lhs.sourceLabel != rhs.sourceLabel { return lhs.sourceLabel < rhs.sourceLabel }
+            return lhs.session.sessionId < rhs.session.sessionId
+        }
+    }
+
+    private static func activePriority(_ session: SessionSnapshot) -> Int {
+        if session.phase == .working || session.activeTools > 0 { return 0 }
+        if session.phase == .running { return 1 }
+        return 2
+    }
+
+    private static func hoverPriority(_ session: SessionSnapshot) -> Int {
+        if session.phase == .waiting { return 0 }
+        return activePriority(session) + 1
+    }
+
+    private static func hoverStatus(for presented: PresentedSession) -> (String, HoverStatusTone) {
+        if presented.isStale { return ("待确认", .stale) }
+        let session = presented.session
+        switch session.phase {
+        case .waiting:
+            return ("等待确认", .waiting)
+        case .working:
+            return (session.activeTools > 0 ? "工具 \(session.activeTools)" : "执行中", .working)
+        case .running:
+            return (session.activeTools > 0 ? "工具 \(session.activeTools)" : "执行中", .working)
+        case .thinking:
+            return ("思考中", .thinking)
+        default:
+            return (phaseTitle(session.phase), .stale)
+        }
     }
 
     // Temporary pose overrides retain the underlying aggregate text without title layout.
